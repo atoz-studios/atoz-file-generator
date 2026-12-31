@@ -1,0 +1,27 @@
+rules_version = '2';
+// AtoZ File Generator - who can read/write the online data.
+// Owner: always allowed + the only one who can change the access list.
+// Others: only Google accounts listed in settings/access (managed inside the app).
+// Deleting a design: the owner, or accounts ticked "can delete" (settings/access.deleters).
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null && request.auth.token.email_verified == true; }
+    function myEmail() { return request.auth.token.email.lower(); }
+    function isOwner() { return signedIn() && myEmail() == 'atozstudio0000@gmail.com'; }
+    function accessDoc() { return get(/databases/$(database)/documents/settings/access).data; }
+    function hasAccessDoc() { return exists(/databases/$(database)/documents/settings/access); }
+    function approved() {
+      return isOwner() || (signedIn() && hasAccessDoc() && myEmail() in accessDoc().emails);
+    }
+    function canDelete() {
+      return isOwner() || (approved() && myEmail() in accessDoc().get('deleters', []));
+    }
+    match /settings/access { allow read: if approved(); allow write: if isOwner(); }
+    // products: approved users add and update; only the owner / "can delete" accounts can delete
+    match /designs/{id}    { allow read, create, update: if approved(); allow delete: if canDelete(); }
+    // shared lists; stock verification docs (sv*) can only be deleted by the owner
+    match /lists/{id}      { allow read, create, update: if approved(); allow delete: if isOwner() || (approved() && !id.matches('sv.*')); }
+    // meta/sync holds the "memory erased" signal - only the owner can set it
+    match /meta/{id}       { allow read: if approved(); allow write: if isOwner(); }
+  }
+}
